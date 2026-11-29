@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import PropertyExplorer from "../app/components/property-explorer";
 import AIChatbot from "../app/components/ai-chatbot";
 import PropertyDetailPage from "../app/components/property-detail-page";
@@ -377,6 +377,130 @@ it("renders collapsible property description, unified 2-mode map, and market his
   expect(screen.getAllByText("$2,480,000").length).toBeGreaterThanOrEqual(1);
   expect(screen.getAllByText("$2,120,000").length).toBeGreaterThanOrEqual(1);
   expect(screen.queryByLabelText("Property price ($)")).toBeNull();
+});
+
+it("compares low/mid/high estimates across sources, shows the Council CV split with rates, and merges history into one list", () => {
+  const property: Property = {
+    ...home,
+    valuationEstimates: [
+      { source: "Homes.co.nz", low: 2_300_000, medium: 2_450_000, high: 2_600_000 },
+      { source: "Trade Me", low: 2_400_000, medium: 2_500_000, high: 2_650_000 },
+      { source: "OneRoof", low: 2_250_000, medium: 2_480_000, high: 2_720_000 },
+      { source: "RealEstate.co.nz", low: 2_350_000, medium: 2_470_000, high: 2_620_000 },
+    ],
+    rates: { amount: 3_950, period: "year" },
+  };
+  render(<PropertyDetailPage property={property} />);
+
+  const table = document.querySelector(".valuation-table");
+  expect(table).not.toBeNull();
+  const tableText = table?.textContent ?? "";
+  for (const source of ["Homes.co.nz", "Trade Me", "OneRoof", "RealEstate.co.nz"]) {
+    expect(tableText).toContain(source);
+  }
+  // Each source keeps its own low / mid / high rather than being averaged.
+  expect(tableText).toContain("$2,300,000");
+  expect(tableText).toContain("$2,450,000");
+  expect(tableText).toContain("$2,650,000");
+
+  // Council CV is attributed to Auckland Council with a land/improvement split.
+  expect(screen.getAllByText(/Auckland Council capital value/i).length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText("$1,550,000").length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText("$800,000").length).toBeGreaterThanOrEqual(1);
+
+  // Rates and the Council lookup are on the page.
+  expect(screen.getByText(/Auckland Council rates/i)).toBeInTheDocument();
+  expect(screen.getAllByText("$3,950 / year").length).toBe(1);
+  expect(
+    screen.getByRole("link", { name: /Check this address on Auckland Council/i }),
+  ).toHaveAttribute(
+    "href",
+    "https://www.aucklandcouncil.govt.nz/en/property-rates-valuations/find-property-rates-valuation.html",
+  );
+
+  // The trajectory graph is gone and there is a single merged timeline.
+  expect(screen.queryByText(/Estimated value trajectory/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Valuations & Past Sales/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Property history timeline/i)).not.toBeInTheDocument();
+  const timeline = document.querySelectorAll(".property-timeline-item");
+  expect(timeline.length).toBeGreaterThanOrEqual(4);
+  // Estimates are lower-weight: rendered in italics.
+  const estimates = document.querySelectorAll(".property-timeline-item.is-estimate");
+  expect(estimates.length).toBeGreaterThanOrEqual(1);
+  expect(estimates[0].querySelector("strong")?.textContent).toBe(
+    "Estimated value",
+  );
+});
+
+it("downloads an iCalendar file when a calendar button is clicked next to an open home time", async () => {
+  const user = userEvent.setup();
+  const createObjectURL = vi.fn((_blob: Blob | MediaSource) => "blob:haven-open-home");
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  const clicked: HTMLAnchorElement[] = [];
+  const clickSpy = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this);
+    });
+
+  const property: Property = {
+    ...home,
+    openHomes: [
+      {
+        date: "2026-10-24",
+        startTime: "12:00",
+        endTime: "12:30",
+        label: "Sat, 24 Oct, 12:00pm - 12:30pm",
+      },
+      {
+        date: "2026-10-25",
+        startTime: "12:00",
+        endTime: "12:30",
+        label: "Sun, 25 Oct, 12:00pm - 12:30pm",
+      },
+    ],
+  };
+  render(<PropertyDetailPage property={property} />);
+
+  const buttons = screen.getAllByRole("button", {
+    name: /Add open home .* to calendar/i,
+  });
+  expect(buttons).toHaveLength(2);
+
+  await user.click(buttons[0]);
+
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
+  expect(clicked).toHaveLength(1);
+  expect(clicked[0].download).toBe("open-home-12-garden-street.ics");
+
+  const ics = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(createObjectURL.mock.calls[0][0] as Blob);
+  });
+  expect(ics).toContain("BEGIN:VCALENDAR");
+  expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+  expect(ics).toContain("DTSTART;TZID=Pacific/Auckland:20261024T120000");
+  expect(ics).toContain("SUMMARY:Open home: 12 Garden Street");
+  // The clicked button swaps to a confirmation tick.
+  expect(buttons[0].querySelector(".lucide-check")).not.toBeNull();
+  expect(buttons[1].querySelector(".lucide-calendar-plus")).not.toBeNull();
+
+  // Export is per click target only: no bulk "add all" control exists.
+  expect(
+    screen.queryByRole("button", { name: /add all/i }),
+  ).not.toBeInTheDocument();
+
+  clickSpy.mockRestore();
 });
 
 it("renders immediate static headings on loading screens and uses skeletons only for loading content", () => {
