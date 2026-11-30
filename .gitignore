@@ -1,3 +1,11 @@
 node_modules/
 temp assesment /
 .DS_Store
+.vercel
+.env*
+
+# next.js build output (any depth)
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
