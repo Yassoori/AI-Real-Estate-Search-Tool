@@ -13,6 +13,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "node --env-file=.env.local --conditions=react-server --import=tsx scripts/seed.ts",
+    "db:verify": "node --env-file=.env.local --conditions=react-server --import=tsx scripts/verify-db.ts",
     "db:sync-flood-data": "node --env-file=.env.local --import=tsx scripts/sync-flood-data.ts",
     "db:sync-school-data": "node --env-file=.env.local --import=tsx scripts/sync-school-data.ts",
     "db:sync-school-data-file": "node --env-file=.env.local --import=tsx scripts/sync-school-data-file.ts",
