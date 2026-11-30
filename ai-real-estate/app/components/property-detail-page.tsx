@@ -1174,16 +1174,6 @@ export default function PropertyDetailPage({
                   </CardContent>
                 </Card>
               </section>
-              {/* Non-Collapsible Mortgage Calculator at the Bottom */}
-              <section
-                aria-labelledby="mortgage-calculator-heading"
-                className="property-section-block"
-                id="calculator"
-              >
-                <div className="mortgage-panel">
-                  <MortgageCalculator defaultPrice={property.price} />
-                </div>
-              </section>
 
               <div className="notes-panel" id="property-notes">
                 <PropertyNotes
